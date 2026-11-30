@@ -14,6 +14,7 @@ import javafx.scene.control.ListCell;
 import javafx.scene.control.ListView;
 import javafx.scene.control.TextField;
 import javafx.scene.input.KeyCode;
+import javafx.scene.input.KeyEvent;
 import javafx.util.Duration;
 
 import java.io.IOException;
@@ -50,6 +51,7 @@ public class AutocompleteController {
     @FXML private Label suggestionsLabel;
     @FXML private ListView<Follower> suggestionList;
     @FXML private Label statusLabel;
+    @FXML private TextField ghostTextField;
 
     private final WordPairDAO wordPairs = new WordPairDAO(new WordDAO());
     private final AutocompleteService autocomplete = new AutocompleteService();
@@ -71,6 +73,9 @@ public class AutocompleteController {
     /** True while Enter adds a period, so the text change is handled as a sentence end. */
     private boolean endingSentence;
 
+    private List<String> currentSuggestions = List.of();
+    private int suggestionIndex = 0;
+
     @FXML
     private void initialize() {
         suggestionList.setCellFactory(list -> new ListCell<>() {
@@ -83,6 +88,44 @@ public class AutocompleteController {
         });
         inputField.textProperty().addListener((obs, oldText, newText) -> onTextChanged(oldText, newText));
         inputField.setOnAction(e -> onEnter());
+
+        //Ghost text interceptor
+        inputField.addEventFilter(KeyEvent.KEY_PRESSED, event -> {
+            if (currentSuggestions.isEmpty()) return;
+
+            KeyCode code = event.getCode();
+            boolean noModifiers = !event.isShiftDown()
+                    && !event.isControlDown()
+                    && !event.isAltDown()
+                    && !event.isMetaDown();
+            boolean atEndWithoutSelection = inputField.getCaretPosition() == inputField.getLength()
+                    && inputField.getSelection().getLength() == 0;
+
+            if ((code == KeyCode.TAB || code == KeyCode.RIGHT) && noModifiers && atEndWithoutSelection) {
+                // Accept suggestion
+                String picked = currentSuggestions.get(suggestionIndex);
+                String newText = AutocompleteInput.applySuggestion(inputField.getText(), picked);
+                
+                inputField.setText(newText);
+                inputField.positionCaret(newText.length());
+                
+                clearGhostState();
+                event.consume(); // Prevents Tab from shifting window focus
+
+            } else if (code == KeyCode.DOWN) {
+                // Cycle forward
+                suggestionIndex = (suggestionIndex + 1) % currentSuggestions.size();
+                updateGhostDisplay();
+                event.consume(); // Prevents caret from moving
+
+            } else if (code == KeyCode.UP) {
+                // Cycle backward
+                suggestionIndex = (suggestionIndex - 1 + currentSuggestions.size()) % currentSuggestions.size();
+                updateGhostDisplay();
+                event.consume(); // Prevents caret from moving
+            }
+        });
+
         suggestionList.setOnMouseClicked(e -> acceptSelectedSuggestion());
         suggestionList.setOnKeyPressed(e -> {
             if (e.getCode() == KeyCode.ENTER) {
@@ -167,7 +210,7 @@ public class AutocompleteController {
         if (!word.equals(suggestionsFor)) {
             lookupGeneration++; // a lookup still running is for another word
             suggestionsFor = word;
-            suggestionList.getItems().clear();
+            clearSuggestions();
             suggestionsLabel.setText("Looking up words after \"" + word + "\"…");
             lookupDelay.playFromStart();
         }
@@ -175,6 +218,7 @@ public class AutocompleteController {
 
     private void loadSuggestions(String word) {
         int request = ++lookupGeneration;
+        clearGhostState();
         Background.run("autocomplete-lookup",
                 // getFollowers is already sorted by count + user_count, highest first.
                 () -> wordPairs.getFollowers(word).stream()
@@ -185,6 +229,15 @@ public class AutocompleteController {
                         return; // the text has changed; a newer lookup owns the list
                     }
                     suggestionList.getItems().setAll(suggestions);
+
+                    // Ghost text state update
+                    // Extract just the string text from the Follower objects
+                    currentSuggestions = suggestions.stream()
+                            .map(Follower::text)
+                            .toList();
+                    suggestionIndex = 0;
+                    updateGhostDisplay();
+
                     suggestionsLabel.setText(suggestions.isEmpty()
                             ? "No words have followed \"" + word + "\" yet."
                             : "Words that often follow \"" + word + "\" (click to add):");
@@ -193,6 +246,7 @@ public class AutocompleteController {
                     if (request != lookupGeneration) {
                         return;
                     }
+                    clearSuggestions();
                     suggestionsFor = null; // the next edit looks it up again
                     suggestionsLabel.setText("Could not load suggestions: " + Background.describe(error)
                             + ". Keep typing to try again.");
@@ -203,7 +257,7 @@ public class AutocompleteController {
         lookupDelay.stop();
         lookupGeneration++; // a lookup still running must not refill the list
         suggestionsFor = null;
-        suggestionList.getItems().clear();
+        clearSuggestions();
         suggestionsLabel.setText(message);
     }
 
@@ -310,5 +364,26 @@ public class AutocompleteController {
         inputField.setText(AutocompleteInput.applySuggestion(inputField.getText(), suggestion.text()));
         inputField.requestFocus();
         inputField.positionCaret(inputField.getLength());
+    }
+
+    private void updateGhostDisplay() {
+        if (currentSuggestions.isEmpty()) {
+            ghostTextField.setText("");
+        } else {
+            String suggestion = currentSuggestions.get(suggestionIndex);
+            // Call the pure Java utility method we added to AutocompleteInput
+            ghostTextField.setText(AutocompleteInput.generateGhostText(inputField.getText(), suggestion));
+        }
+    }
+
+    private void clearGhostState() {
+        currentSuggestions = List.of();
+        suggestionIndex = 0;
+        ghostTextField.setText("");
+    }
+
+    private void clearSuggestions() {
+    suggestionList.getItems().clear();
+    clearGhostState();
     }
 }

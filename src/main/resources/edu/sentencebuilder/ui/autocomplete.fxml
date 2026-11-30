@@ -8,7 +8,19 @@
     <HBox spacing="20" VBox.vgrow="ALWAYS">
         <VBox styleClass="panel" spacing="16" HBox.hgrow="ALWAYS" minWidth="300">
             <Label text="Your sentence" styleClass="section-title" labelFor="$inputField"/>
-            <TextField fx:id="inputField" promptText="Start typing…"/>
+            <StackPane alignment="CENTER_LEFT">
+                <!-- Ghost text layer (bottom) -->
+                <TextField fx:id="ghostTextField" 
+                            editable="false" 
+                            focusTraversable="false" 
+                            mouseTransparent="true" 
+                            style="-fx-text-fill: #a0a0a0;" />
+               
+                <!-- Actual input field (top) with transparent background -->
+                <TextField fx:id="inputField" 
+                            promptText="Start typing…" 
+                            style="-fx-background-color: transparent;" />
+            </StackPane>
             <Label text="Click a suggestion to add it. End with . ! or ? to save, or press Enter." styleClass="muted" wrapText="true" minHeight="-Infinity"/>
             <Region VBox.vgrow="ALWAYS"/>
             <Label fx:id="statusLabel" wrapText="true" minHeight="-Infinity"/>
