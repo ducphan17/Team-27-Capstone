@@ -88,4 +88,14 @@ final class AutocompleteInput {
         boolean needsSpace = !current.isEmpty() && !Character.isWhitespace(current.charAt(current.length() - 1));
         return current + (needsSpace ? " " : "") + suggestion + " ";
     }
+
+    /**
+     * Returns the full text to display in the ghost text layer.
+     * Appends the suggestion to the current text, ensuring proper spacing.
+     */
+    static String generateGhostText(String text, String suggestion) {
+        String current = text == null ? "" : text;
+        boolean needsSpace = !current.isEmpty() && !Character.isWhitespace(current.charAt(current.length() - 1));
+        return current + (needsSpace ? " " : "") + suggestion;
+    }
 }

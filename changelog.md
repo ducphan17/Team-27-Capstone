@@ -31,6 +31,23 @@ Entry template:
 - Note relevant checks still pending.
 ```
 
+## Version 2.9 — 2026-11-30
+
+**Author:** Arath Brosig
+
+**Checkpoint:** Added inline autocomplete UI feature for Autocomplete Tab
+
+### Changes
+
+- **`autocomplete.fxml`:** Wrapped the Autocomplete input in a `StackPane` with a non-editable, mouse-transparent `ghostTextField` layered behind a transparent `inputField` to render inline predictive ghost text. Removed an invalid `-fx-background-color: default;` inline style that caused JavaFX CSS `ClassCastException` warnings at runtime.
+- **`AutocompleteController.java`:** Added `updateGhostDisplay()` and `clearGhostState()` to synchronize the inline ghost text with the active suggestion list and current input.
+- **`AutocompleteInput.java`:** Added `generateGhostText(...)` as a JavaFX-free utility method to compute the displayed ghost text string from the current input and top suggestion.
+
+### Verification
+
+- Verified inline ghost text rendering and suggestion updates manually in the running JavaFX application (`mvn clean javafx:run`) with no CSS warnings in the console.
+- Ran `mvn test` pass count 141.
+
 ## Version 2.8 — 2026-11-16
 
 **Author:** Aalvee Ahtav
