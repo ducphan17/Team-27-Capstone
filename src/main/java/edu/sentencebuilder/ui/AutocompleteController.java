@@ -94,8 +94,14 @@ public class AutocompleteController {
             if (currentSuggestions.isEmpty()) return;
 
             KeyCode code = event.getCode();
+            boolean noModifiers = !event.isShiftDown()
+                    && !event.isControlDown()
+                    && !event.isAltDown()
+                    && !event.isMetaDown();
+            boolean atEndWithoutSelection = inputField.getCaretPosition() == inputField.getLength()
+                    && inputField.getSelection().getLength() == 0;
 
-            if (code == KeyCode.TAB || code == KeyCode.RIGHT) {
+            if ((code == KeyCode.TAB || code == KeyCode.RIGHT) && noModifiers && atEndWithoutSelection) {
                 // Accept suggestion
                 String picked = currentSuggestions.get(suggestionIndex);
                 String newText = AutocompleteInput.applySuggestion(inputField.getText(), picked);
@@ -204,7 +210,7 @@ public class AutocompleteController {
         if (!word.equals(suggestionsFor)) {
             lookupGeneration++; // a lookup still running is for another word
             suggestionsFor = word;
-            suggestionList.getItems().clear();
+            clearSuggestions();
             suggestionsLabel.setText("Looking up words after \"" + word + "\"…");
             lookupDelay.playFromStart();
         }
@@ -212,6 +218,7 @@ public class AutocompleteController {
 
     private void loadSuggestions(String word) {
         int request = ++lookupGeneration;
+        clearGhostState();
         Background.run("autocomplete-lookup",
                 // getFollowers is already sorted by count + user_count, highest first.
                 () -> wordPairs.getFollowers(word).stream()
@@ -239,6 +246,7 @@ public class AutocompleteController {
                     if (request != lookupGeneration) {
                         return;
                     }
+                    clearSuggestions();
                     suggestionsFor = null; // the next edit looks it up again
                     suggestionsLabel.setText("Could not load suggestions: " + Background.describe(error)
                             + ". Keep typing to try again.");
@@ -249,7 +257,7 @@ public class AutocompleteController {
         lookupDelay.stop();
         lookupGeneration++; // a lookup still running must not refill the list
         suggestionsFor = null;
-        suggestionList.getItems().clear();
+        clearSuggestions();
         suggestionsLabel.setText(message);
     }
 
@@ -372,5 +380,10 @@ public class AutocompleteController {
         currentSuggestions = List.of();
         suggestionIndex = 0;
         ghostTextField.setText("");
+    }
+
+    private void clearSuggestions() {
+    suggestionList.getItems().clear();
+    clearGhostState();
     }
 }
