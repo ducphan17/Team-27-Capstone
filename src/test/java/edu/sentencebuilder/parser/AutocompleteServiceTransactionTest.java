@@ -34,36 +34,30 @@ class AutocompleteServiceTransactionTest {
     }
 
     private AutocompleteService service(boolean closeFails, boolean pairFails) {
-        WordDAO words = new WordDAO() {
+        WordPairDAO pairs = new WordPairDAO(new WordDAO()) {
             @Override
-            public int insertIfAbsent(Connection conn, String text) {
-                return text.hashCode();
-            }
-        };
-        WordPairDAO pairs = new WordPairDAO(words) {
-            @Override
-            public void incrementUserCount(Connection conn, int fromWordId, int toWordId) throws SQLException {
+            public void recordTypedPair(Connection conn, String from, String to) throws SQLException {
                 calls.add("pair");
                 if (pairFails) {
                     throw new SQLException("Intentional pair failure");
                 }
             }
         };
-        return new AutocompleteService(() -> connection(closeFails), words, pairs);
+        return new AutocompleteService(() -> connection(closeFails), pairs);
     }
 
     @Test
     void closeFailureAfterCommitIsNotReportedAsAFailedSave() {
         // A reported failure would be retried, counting every pair twice.
         assertDoesNotThrow(() -> service(true, false)
-                .recordSentences(List.of(List.of("the", "cat", "sat"))));
+                .recordPairs(List.of(List.of("the", "cat"), List.of("cat", "sat"))));
         assertEquals(List.of("setAutoCommit", "pair", "pair", "commit", "close"), calls);
     }
 
     @Test
     void failureBeforeCommitRollsBackAndIsReported() {
         SQLException error = assertThrows(SQLException.class,
-                () -> service(false, true).recordSentences(List.of(List.of("the", "cat"))));
+                () -> service(false, true).recordPairs(List.of(List.of("the", "cat"))));
         assertEquals("Intentional pair failure", error.getMessage());
         assertEquals(List.of("setAutoCommit", "pair", "rollback", "close"), calls);
     }

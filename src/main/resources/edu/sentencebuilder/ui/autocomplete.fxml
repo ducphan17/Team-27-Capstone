@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <?import javafx.scene.control.*?>
 <?import javafx.scene.layout.*?>
+<?import javafx.scene.text.Text?>
 <VBox xmlns="http://javafx.com/javafx/21" xmlns:fx="http://javafx.com/fxml/1"
       fx:controller="edu.sentencebuilder.ui.AutocompleteController" styleClass="page" spacing="20">
     <VBox spacing="5"><Label text="Autocomplete" styleClass="page-title"/>
@@ -9,19 +10,11 @@
         <VBox styleClass="panel" spacing="16" HBox.hgrow="ALWAYS" minWidth="300">
             <Label text="Your sentence" styleClass="section-title" labelFor="$inputField"/>
             <StackPane alignment="CENTER_LEFT">
-                <!-- Ghost text layer (bottom) -->
-                <TextField fx:id="ghostTextField" 
-                            editable="false" 
-                            focusTraversable="false" 
-                            mouseTransparent="true" 
-                            style="-fx-text-fill: #a0a0a0;" />
-               
-                <!-- Actual input field (top) with transparent background -->
-                <TextField fx:id="inputField" 
-                            promptText="Start typing…" 
-                            style="-fx-background-color: transparent;" />
+                <TextField fx:id="inputField" promptText="Start typing…" />
+                <!-- Ghost suggestion: drawn right after the caret by the controller -->
+                <Text fx:id="ghostText" managed="false" mouseTransparent="true" fill="#a0a0a0" textOrigin="BASELINE" />
             </StackPane>
-            <Label text="Click a suggestion to add it. End with . ! or ? to save, or press Enter." styleClass="muted" wrapText="true" minHeight="-Infinity"/>
+            <Label text="Click a suggestion or press Tab to add it. Each word is learned when you finish it; a new word pair is suggested once you have typed it 3 times." styleClass="muted" wrapText="true" minHeight="-Infinity"/>
             <Region VBox.vgrow="ALWAYS"/>
             <Label fx:id="statusLabel" wrapText="true" minHeight="-Infinity"/>
         </VBox>

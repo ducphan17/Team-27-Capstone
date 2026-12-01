@@ -24,6 +24,7 @@ and generates sentences. Started as a starter skeleton; the student builds it ou
 - Tests must not require a running database.
 - No hardcoded credentials. `db.properties` is git-ignored; only `db.properties.example` is committed.
 - Words are never deleted (Words Report allows edits only).
+- Autocomplete learns typed pairs through `WordPairDAO.recordTypedPair`: known pairs bump `user_count`/`last_used`; new pairs wait in `pending_pair` (text, no word rows) until `PROMOTE_THRESHOLD`. Learning constants live together at the top of `WordPairDAO`.
 - Insert/upsert words before word pairs (pairs need word IDs). Use `INSERT ... AS new ON DUPLICATE KEY UPDATE` (not deprecated `VALUES()`).
 - Every class gets a short Javadoc describing its responsibility.
 

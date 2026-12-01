@@ -13,14 +13,14 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Keeps Autocomplete sentences whose save is not confirmed yet in a small text file, one
- * sentence per line, so closing the app (or a crash) while the database is unreachable does
- * not lose them. The file lives in the working directory, is git-ignored, and is deleted
+ * Keeps Autocomplete word pairs whose save is not confirmed yet in a small text file, one
+ * pair (or any word list) per line, so closing the app (or a crash) while the database is
+ * unreachable does not lose them. The file lives in the working directory, is git-ignored, and is deleted
  * once nothing is pending. Must only be called from background threads.
  */
 final class PendingSentences {
 
-    /** Where the app keeps pending sentences, next to {@code db.properties}. */
+    /** Where the app keeps unsaved word pairs, next to {@code db.properties}. */
     static final Path FILE = Path.of("autocomplete-pending.txt");
 
     private static final Tokenizer TOKENIZER = new Tokenizer();
@@ -39,6 +39,26 @@ final class PendingSentences {
             sentences.addAll(TOKENIZER.tokenize(line));
         }
         return sentences;
+    }
+
+    /**
+     * Reads pending word pairs. Lines written before v3.0 hold whole sentences; each one becomes
+     * the pairs of its adjacent learnable words, the same pairs typing it word by word would
+     * learn, so upgrading loses nothing.
+     */
+    static List<List<String>> readPairs(Path file) throws IOException {
+        List<List<String>> pairs = new ArrayList<>();
+        for (List<String> line : read(file)) {
+            if (line.size() == 2) {
+                pairs.add(line); // already a pair (a picked suggestion may hold a number)
+                continue;
+            }
+            List<String> words = line.stream().filter(Tokenizer::isLearnable).toList();
+            for (int i = 1; i < words.size(); i++) {
+                pairs.add(List.of(words.get(i - 1), words.get(i)));
+            }
+        }
+        return pairs;
     }
 
     /** Replaces the file with {@code sentences}, or deletes it when there are none. */

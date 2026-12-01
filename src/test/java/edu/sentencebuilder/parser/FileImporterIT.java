@@ -59,6 +59,7 @@ class FileImporterIT {
             // Rebuild the disposable schema on each suite run so changed column definitions
             // take effect. The connection has already passed the database-name guard.
             try (var statement = conn.createStatement()) {
+                statement.executeUpdate("DROP TABLE IF EXISTS pending_pair");
                 statement.executeUpdate("DROP TABLE IF EXISTS word_pair");
                 statement.executeUpdate("DROP TABLE IF EXISTS generated_sentence");
                 statement.executeUpdate("DROP TABLE IF EXISTS source_file");
@@ -96,6 +97,7 @@ class FileImporterIT {
         // Every cleanup connection passes the guard above. Delete children before parents.
         try (Connection conn = open(); var statement = conn.createStatement()) {
             statement.executeUpdate("DELETE FROM generated_sentence");
+            statement.executeUpdate("DELETE FROM pending_pair");
             statement.executeUpdate("DELETE FROM word_pair");
             statement.executeUpdate("DELETE FROM source_file");
             statement.executeUpdate("DELETE FROM word");
@@ -131,11 +133,12 @@ class FileImporterIT {
     }
 
     private static Map<String, List<List<Object>>> snapshot() throws SQLException {
-        // Fresh connections observe committed data; include IDs, timestamps, and all four tables.
+        // Fresh connections observe committed data; include IDs, timestamps, and all five tables.
         Map<String, List<List<Object>>> result = new LinkedHashMap<>();
         try (Connection conn = open()) {
             for (String query : List.of("SELECT * FROM word ORDER BY word_id",
                     "SELECT * FROM word_pair ORDER BY from_word_id, to_word_id",
+                    "SELECT * FROM pending_pair ORDER BY from_word, to_word",
                     "SELECT * FROM source_file ORDER BY file_id",
                     "SELECT * FROM generated_sentence ORDER BY id")) {
                 result.put(query, rows(conn, query));
@@ -516,61 +519,114 @@ class FileImporterIT {
     }
 
     // Tien Phan
+    private static List<List<Object>> pendingPairs(Connection conn) throws SQLException {
+        return rows(conn, "SELECT from_word, to_word, count FROM pending_pair ORDER BY from_word, to_word");
+    }
+
     @Test
-    void autocompleteAddsUnknownWordsAndCountsOnlyUserChoices() throws SQLException {
+    void newTypedPairStaysPendingUntilTypedThreeTimes() throws SQLException {
         seed();
-        List<List<Object>> importedWords;
+        AutocompleteService service = new AutocompleteService(FileImporterIT::open);
+        List<List<String>> typo = List.of(List.of("zorvex", "glorp"));
+
+        service.recordPairs(typo);
         try (Connection conn = open()) {
-            importedWords = rows(conn, "SELECT * FROM word ORDER BY word_id");
+            // Pending only: no word row for the possible typo, no pair, nothing to suggest.
+            assertEquals(List.of(List.of("zorvex", "glorp", 1)), pendingPairs(conn));
+            assertTrue(rows(conn, "SELECT * FROM word WHERE text = 'glorp'").isEmpty());
+            assertEquals(List.of("miplex", "talvex"), new WordPairDAO(new WordDAO())
+                    .getFollowers(conn, "zorvex").stream().map(f -> f.text()).toList());
         }
 
-        AutocompleteService service = new AutocompleteService(FileImporterIT::open);
-        // Known pair zorvex -> miplex (user_count 7 -> 8), then an unknown word and new pair.
-        // The one-word second sentence adds a word but no pair across the sentence end.
-        service.recordSentences(List.of(List.of("zorvex", "miplex", "glorp"), List.of("blim")));
-        service.recordSentences(List.of(List.of("miplex", "glorp"))); // same pair again: no duplicate word
-
+        service.recordPairs(typo);
+        service.recordPairs(typo);
         try (Connection conn = open()) {
-            // Imported rows keep their IDs, counts, and first_seen; new words have zero counts.
-            List<List<Object>> words = rows(conn, "SELECT * FROM word ORDER BY word_id");
-            assertEquals(importedWords, words.subList(0, importedWords.size()));
-            assertEquals(List.of(List.of("blim", 0, 0, 0), List.of("glorp", 0, 0, 0)), rows(conn, """
-                    SELECT text, total_count, start_count, end_count FROM word
-                    WHERE text IN ('glorp', 'blim') ORDER BY text
-                    """));
-            // Autocomplete changes user_count only; imported pair counts stay the same.
+            assertTrue(pendingPairs(conn).isEmpty());
+            assertEquals(List.of(List.of(0, 0, 0)), rows(conn,
+                    "SELECT total_count, start_count, end_count FROM word WHERE text = 'glorp'"));
             assertEquals(List.of(
-                    List.of("miplex", "glorp", 0, 2),
-                    List.of("zorvex", "miplex", 1, 8),
+                    List.of("zorvex", "glorp", 0, WordPairDAO.PROMOTE_THRESHOLD),
+                    List.of("zorvex", "miplex", 1, 7),
                     List.of("zorvex", "talvex", 1, 0)), userPairs(conn));
+            assertEquals(List.of(List.of(1L)), rows(conn, """
+                    SELECT COUNT(*) FROM word_pair p JOIN word t ON t.word_id = p.to_word_id
+                    WHERE t.text = 'glorp' AND p.last_used IS NOT NULL
+                    """));
         }
     }
 
     @Test
-    void autocompleteFailureRollsBackTheNewWord() throws SQLException {
+    void knownPairCountsAtOnceAndKeepsImportedCount() throws SQLException {
+        seed();
+        new AutocompleteService(FileImporterIT::open).recordPairs(
+                List.of(List.of("zorvex", "miplex"), List.of("zorvex", "talvex")));
+        try (Connection conn = open()) {
+            assertTrue(pendingPairs(conn).isEmpty());
+            assertEquals(List.of(List.of("zorvex", "miplex", 1, 8), List.of("zorvex", "talvex", 1, 1)),
+                    userPairs(conn));
+            assertEquals(List.of(List.of(2L)), rows(conn,
+                    "SELECT COUNT(*) FROM word_pair WHERE last_used >= NOW() - INTERVAL 1 MINUTE"));
+        }
+    }
+
+    @Test
+    void pendingPairsOlderThanSevenDaysAreDeletedOnStartup() throws SQLException {
+        try (Connection conn = open(); var statement = conn.createStatement()) {
+            statement.executeUpdate("""
+                    INSERT INTO pending_pair (from_word, to_word, count, first_seen) VALUES
+                        ('old', 'typo', 2, NOW() - INTERVAL 8 DAY),
+                        ('recent', 'pair', 1, NOW() - INTERVAL 6 DAY)
+                    """);
+        }
+        // The same call the Autocomplete tab makes when it starts.
+        assertEquals(1, new AutocompleteService(FileImporterIT::open).deleteExpiredPending());
+        try (Connection conn = open()) {
+            assertEquals(List.of(List.of("recent", "pair", 1)), pendingPairs(conn));
+        }
+    }
+
+    @Test
+    void recentTypedPairOutranksStaleOneWithHigherCount() throws SQLException {
+        importText("Good morning. Good luck. Good job.", new FileDAO());
+        try (Connection conn = open(); var statement = conn.createStatement()) {
+            // Typed counts only, so the decay alone decides: 20 * 0.5^(30/14) is about 4.5,
+            // 6 * 0.5^0 = 6, and 3 * 0.5^(2/14) is about 2.7.
+            statement.executeUpdate("UPDATE word_pair SET count = 0");
+            for (String update : List.of(
+                    "SET p.user_count = 20, p.last_used = NOW() - INTERVAL 30 DAY WHERE t.text = 'morning'",
+                    "SET p.user_count = 6, p.last_used = NOW() WHERE t.text = 'luck'",
+                    "SET p.user_count = 3, p.last_used = NOW() - INTERVAL 2 DAY WHERE t.text = 'job'")) {
+                statement.executeUpdate("UPDATE word_pair p JOIN word t ON t.word_id = p.to_word_id " + update);
+            }
+            assertEquals(List.of("luck", "morning", "job"), new WordPairDAO(new WordDAO())
+                    .getFollowers(conn, "good").stream().map(f -> f.text()).toList());
+        }
+    }
+
+    @Test
+    void autocompleteFailureRollsBackEveryPairInTheCall() throws SQLException {
         seed();
         var before = snapshot();
 
-        WordDAO words = new WordDAO();
-        WordPairDAO failingPairs = new WordPairDAO(words) {
+        WordPairDAO failingPairs = new WordPairDAO(new WordDAO()) {
             @Override
-            public void incrementUserCount(Connection conn, int fromWordId, int toWordId)
-                    throws SQLException {
-                // Reaching this DAO proves the service already inserted the new word.
-                assertEquals(List.of(List.of("glorp")),
-                        rows(conn, "SELECT text FROM word WHERE text = 'glorp'"));
-                assertEquals(before, snapshot(), "The new word must still be uncommitted");
-                throw new SQLException("Intentional autocomplete failure");
+            public void recordTypedPair(Connection conn, String from, String to) throws SQLException {
+                super.recordTypedPair(conn, from, to);
+                if (to.equals("talvex")) {
+                    // Reaching here proves the first pair was already written in this transaction.
+                    assertEquals(before, snapshot(), "Earlier pairs must still be uncommitted");
+                    throw new SQLException("Intentional autocomplete failure");
+                }
             }
         };
-        AutocompleteService service = new AutocompleteService(FileImporterIT::open, words, failingPairs);
+        AutocompleteService service = new AutocompleteService(FileImporterIT::open, failingPairs);
 
-        SQLException error = assertThrows(SQLException.class,
-                () -> service.recordSentences(List.of(List.of("zorvex", "glorp"))));
+        SQLException error = assertThrows(SQLException.class, () -> service.recordPairs(
+                List.of(List.of("zorvex", "glorp"), List.of("zorvex", "talvex"))));
         assertEquals("Intentional autocomplete failure", error.getMessage());
         assertEquals(before, snapshot());
     }
-    
+
     // Paulo Nicart, added benchmark test for large word import performance
     /** One timed, rolled-back upsert of unique words, so tests can check results and report timing. */
     private record UpsertTiming(int wordCount, Map<String, Integer> ids, double elapsedMs) {

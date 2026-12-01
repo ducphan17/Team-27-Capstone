@@ -69,6 +69,17 @@ public class Tokenizer {
         return words;
     }
 
+    /**
+     * True for a normalized word that Autocomplete may learn: it has at least one letter (so
+     * numbers like "42" or "1.8" are skipped) and is not a single letter other than "a" or "i".
+     */
+    public static boolean isLearnable(String word) {
+        if (word == null || word.codePoints().noneMatch(Character::isLetter)) {
+            return false;
+        }
+        return word.codePointCount(0, word.length()) > 1 || word.equals("a") || word.equals("i");
+    }
+
     /** Removes apostrophes used as quote marks ('hello') but keeps inner ones (don't). */
     private static String trimApostrophes(String token) {
         int start = 0;

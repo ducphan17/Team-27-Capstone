@@ -5,12 +5,23 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertIterableEquals;
 
 class TokenizerTest {
 
     private final Tokenizer tokenizer = new Tokenizer();
+
+    @Test
+    void autocompleteLearnsWordsButNotNumbersOrStrayLetters() {
+        for (String word : List.of("a", "i", "an", "don't", "3rd", "café")) {
+            assertTrue(Tokenizer.isLearnable(word), word);
+        }
+        for (String word : List.of("", "x", "b", "42", "1.8", "'", "-")) {
+            assertFalse(Tokenizer.isLearnable(word), word);
+        }
+    }
 
     @Test
     void lowercasesAllWords() {

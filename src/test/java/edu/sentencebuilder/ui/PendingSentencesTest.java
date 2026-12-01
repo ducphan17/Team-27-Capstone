@@ -27,6 +27,15 @@ class PendingSentencesTest {
     }
 
     @Test
+    void sentencesSavedBeforeV3BecomeAdjacentPairs() throws IOException {
+        Path file = dir.resolve("pending.txt");
+        Files.writeString(file, "how are you\nchapter 3\nI have 3 cats\nhello\n");
+        assertEquals(List.of(List.of("how", "are"), List.of("are", "you"), List.of("chapter", "3"),
+                        List.of("i", "have"), List.of("have", "cats")),
+                PendingSentences.readPairs(file));
+    }
+
+    @Test
     void writingNothingDeletesTheFile() throws IOException {
         Path file = dir.resolve("pending.txt");
         PendingSentences.write(file, List.of(List.of("the", "cat")));

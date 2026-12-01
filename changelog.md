@@ -1,6 +1,6 @@
 # Changelog
 
-Current version: **2.8**
+Current version: **3.0**
 
 ## Instructions for future updates
 
@@ -30,6 +30,33 @@ Entry template:
 - Record checks performed and their results.
 - Note relevant checks still pending.
 ```
+
+## Version 3.0 — 2026-11-30
+
+**Author:** Tien Phan
+
+**Checkpoint:** Autocomplete learns word by word with a typo buffer and recency ranking; long-line ghost text fix.
+
+### Changes
+
+- **Schema (`schema.sql`, `schema-test.sql`):** Added nullable `word_pair.last_used` and a `pending_pair` table (`from_word`, `to_word` as `VARCHAR(100)` text, `count`, `first_seen`). Typed pairs are stored as text until trusted, so typos never create `word` rows. `schema.sql` documents the one-time `ALTER TABLE` for existing databases.
+- **`WordPairDAO.java`:** Added `PROMOTE_THRESHOLD = 3`, `PENDING_EXPIRY_DAYS = 7`, and `HALF_LIFE_DAYS = 14` in one place. `recordTypedPair` bumps `user_count` and `last_used` for a pair already in `word_pair`; otherwise it counts the pair in `pending_pair` and, at the threshold, adds its words and moves it into `word_pair` with `user_count = 3`. `deleteExpiredPending` removes pending pairs older than 7 days. `getFollowers` now orders by `count + user_count × 0.5^(days since last_used / 14)` (no decay when `last_used` is NULL). Removed the unused `incrementUserCount`.
+- **`Tokenizer.java`:** Added `isLearnable`: skips words without letters (numbers) and single letters other than "a" and "i".
+- **`AutocompleteInput.java`:** Added `completedPairs(old, new)`: a space, `, . ! ? ; :` or Enter finishes the word before it; the previous word comes from the same sentence only, so pairs never cross `. ! ?`. Removed the unused `sentences()`.
+- **`AutocompleteService.java`:** `recordSentences` became `recordPairs` (same single-transaction and close-failure handling); added `deleteExpiredPending`.
+- **`AutocompleteController.java`:** Replaced save-on-sentence-end with per-word learning; picking a suggestion counts its pair immediately. Failed pairs wait in `autocomplete-pending.txt` and are retried with the next word, on Enter, and every 10 seconds (up to 3 automatic attempts). Expired pending pairs are deleted when the tab starts.
+- **Ghost text (`autocomplete.fxml`, `AutocompleteController.java`):** Replaced the stacked ghost `TextField`, which scrolled separately and drifted out of line on long text, with a grey `Text` overlay placed at the caret after each layout pass, on the typed text's baseline. The input reserves right padding as wide as the suggestion (at most half the field), so long lines scroll left and the suggestion stays visible. The ghost hides when the caret is not at the end. Updated the hint text below the field.
+- **Review fixes:** The pending file is written before each save attempt, not only after a failure, so closing during a stalled save keeps the new pairs. `PendingSentences.readPairs` turns sentence lines left by v2.x into adjacent learnable pairs instead of dropping them. A period after a lone "i" or "e" no longer learns `use → i` while `i.e.` is being typed: the word is finished by the next non-letter or by Enter (counted once), and words that keep their period (`e.g.`, `i.e.`) are learned with it, matching imported text. Picking a suggestion counts exactly the offered pair through `AutocompleteInput.pickedPairs`, so `chapter → 3` is counted even though typed numbers are skipped.
+- **Removed:** `AutocompleteSaves.java` and `AutocompleteSavesTest.java` (sentence matching is no longer needed). `PendingSentences` is kept as the retry file (a pair is a two-word line), with `readPairs` added for older sentence lines.
+- **Tests and documentation:** Updated the Autocomplete service tests for pairs; added per-word learning tests (no pair across sentences, every boundary character, skipped numbers and stray letters, `i.e.`/`e.g.` and a final `i.`, Enter not counting a word twice, picked pairs including a number), a test reading v2.x sentence lines as pairs, and an `isLearnable` test. In `FileImporterIT`, replaced the two sentence-saving tests with five: pending then promotion after 3 typings, known-pair bump, 7-day expiry, recency ranking, and rollback across pairs. Updated README, CLAUDE.md, and this changelog.
+
+### Verification
+
+- `mvn -o clean test`: 124 unit tests passed (141 − 24 removed save-once tests + 7 learning and pending-file tests).
+- `mvn -o -Pdb-tests verify` against `sentencebuilder_test`: all 19 MySQL integration tests passed (the opt-in benchmark skipped), including promotion at 3, expiry at 7 days, and the ranking luck (6, today) > morning (20, 30 days ago) > job (3, 2 days ago).
+- Upgraded the application database with the `ALTER TABLE` and `pending_pair` definition and confirmed both with `DESCRIBE word_pair; SHOW TABLES;`.
+- In the running app, a pair typed 3 times appeared as a suggestion with typed count 3, and long lines scrolled left to keep the ghost suggestion visible. A headless check of the real `autocomplete.fxml` confirmed the ghost starts at the caret, ends inside the field, and sits within half a pixel of the typed text's baseline on short and long lines.
+- Pending: confirm the baseline fix in the running app, and the remaining Autocomplete checks listed under **Still to do** in README.
 
 ## Version 2.9 — 2026-11-30
 

@@ -5,7 +5,8 @@ word-pair statistics in MySQL, and generates sentences from them.
 Java 21 · JavaFX 21 (FXML) · Maven · MySQL 8 (JDBC) · JUnit 5.
 
 > All six tabs work: Import, Generate, Batch Generate, Autocomplete, Words Report,
-> and Sentence History. Batch Generate now reuses one connection and shows progress and elapsed time, and the Import tab shows an elapsed-time clock;
+> and Sentence History. Autocomplete now learns word by word, holds new word pairs back until
+> they are typed 3 times, and ranks typed pairs by how recently they were used;
 > app verification and tokenizer edge cases are next.
 > See [What works vs. what's left](#what-works-vs-whats-left).
 
@@ -51,7 +52,16 @@ mysql -u root -p < src/main/resources/schema.sql
 ```
 
 Enter the MySQL root password when prompted. This creates the `sentencebuilder`
-database and its four tables.
+database and its five tables.
+
+**Upgrading a database created before v3.0?** Add the new column once, then rerun the
+table definitions (existing tables and data are left alone). The app user from
+`db.properties` has enough rights for both:
+
+```sh
+mysql -u sentencebuilder -p sentencebuilder -e "ALTER TABLE word_pair ADD COLUMN last_used DATETIME NULL;"
+mysql -u sentencebuilder -p sentencebuilder < src/test/resources/schema-test.sql
+```
 
 ### 5\. Create the application database user
 
@@ -236,13 +246,13 @@ Plain `mvn test` runs unit tests only. The `db-tests` Maven profile adds Failsaf
 which runs `FileImporterIT` during `verify`. Results are in
 `target/surefire-reports` and `target/failsafe-reports`.
 
-The 14 MySQL integration tests check:
+The 19 MySQL integration tests check:
 
 * Importing `Zorvex miplex. Zorvex talvex.` twice preserves word IDs and
   `first_seen`, doubles imported counts, creates two file records, and preserves
   an existing `user_count = 7`.
 * SQL and runtime failures injected by a test-only `FileDAO` after inserting file
-  metadata roll back all import writes. Fresh connections confirm all four tables
+  metadata roll back all import writes. Fresh connections confirm all five tables
   match their previous snapshots, including IDs and timestamps.
 * A 100-character word saves successfully.
 * Valid words followed by a 101-character word produce the expected error and
@@ -256,11 +266,15 @@ The 14 MySQL integration tests check:
   connection sees no changes before the service commits.
 * An SQL failure after text import but before marking rolls back all changes.
 * A runtime failure after marking rolls back both corpus counts and flags.
-* `AutocompleteService.recordSentences` adds unknown words with zero counts, adds 1
-  to `user_count` for new and existing pairs, and leaves imported words and pair
-  counts unchanged. No pair crosses from one sentence into the next.
-* A failure after the new word is inserted, but before the pair is updated, rolls
-  back the new word.
+* `AutocompleteService.recordPairs` keeps a new typed pair in `pending_pair` (no
+  word row, not suggested) until it is typed 3 times, then moves it into `word_pair`
+  with `user_count = 3` and `last_used` set. A pair already in `word_pair` gets 1 more
+  `user_count` at once; imported counts never change.
+* `deleteExpiredPending` (run when the Autocomplete tab starts) removes pending pairs
+  older than 7 days and keeps newer ones.
+* `getFollowers` ranks a recently typed pair (6, today) above a stale one with a
+  higher count (20, 30 days ago), then a slightly older one (3, 2 days ago).
+* A failure on the second pair of a call rolls back the first pair too.
 * `FileDAO.findAll(Connection)` returns an empty list for an empty `source_file`
   table, then returns real importer and `CorpusService.addToCorpus` records (source
   `batch-generated`) newest first with every column mapped. With controlled
@@ -308,7 +322,7 @@ src/main/java/edu/sentencebuilder/
   dao/        Database (connections), WordDAO, WordPairDAO, FileDAO, SentenceDAO, DataAccessException
   parser/     Tokenizer, FileImporter (javafx.concurrent.Task), TextImporter, CorpusService, AutocompleteService, InvalidImportException
   generator/  WordStatsSource, Follower, SentenceGenerator, WeightedRandomGenerator, MostFrequentGenerator, StartingWordPicker
-  ui/         MainApp, Launcher, one controller per tab, AutocompleteInput (text rules), AutocompleteSaves (save-once and retry rules), and PendingSentences (unsaved-sentence file) for Autocomplete
+  ui/         MainApp, Launcher, one controller per tab, AutocompleteInput (text rules) and PendingSentences (unsaved-pair file) for Autocomplete
 src/main/resources/
   schema.sql
   edu/sentencebuilder/ui/*.fxml   main.fxml + one file per tab (fx:include)
@@ -330,16 +344,16 @@ src/main/resources/
 * **Generate tab:** start word (lowercased; Enter or button) + algorithm (a `ComboBox<SentenceGenerator>` shown by `getName()`, the label saved with each sentence) + Max words (1–100, default 20); generates on a background Task, saves to `generated_sentence`, shows a clear message for blank or unknown words.
 * **Batch Generate tab:** validates a count from 1–1000, uses an optional starting word for every sentence (trimmed and lowercased, and required to exist in the corpus), or chooses starting words weighted by `start_count` when the field is blank, and generates with either algorithm using the default 20-word limit. Most frequent with a fixed starting word saves only one sentence because the results would be identical. When this reduces the requested count, a yellow notice in parentheses appears below the **Generated sentences** heading explaining that only one sentence was saved; the progress status reads **Batch complete.** The notice is hidden for subsequent batches that do not reduce the count. Count and starting-word format/length errors appear immediately in red, before the worker and timer start. A background `Task` uses one autocommit connection for starting-word loading, all generation lookups, and inserts, retaining partial successes. A progress bar is indeterminate during setup, then updates after each successful save with `Saved X of N sentences.` The bar keeps a 24-pixel height, and the results list can shrink to leave room for progress and timing controls. An elapsed-time label updates every tenth of a second (for example, `Elapsed: 0:07.3`), includes database setup and saves, resets for each new batch, and keeps its final duration after success or failure. Completion or failure releases the bindings and re-enables controls. Setup and first-save failures preserve the previous batch and show `Could not generate: …`; partial failures show the saved rows and fraction. A connection-close failure after all inserts succeed does not report a failed batch. Empty corpora show an import-first error. Multiple selection feeds eligible results through `CorpusService` and `TextImporter`; counts, pairs, source metadata, and sentence flags commit together. Added rows show `[Added to corpus]` and are excluded from subsequent additions in the current list.
 * **Autocomplete tab:**
-  * *Suggestions:* shows the top 5 followers (by `count + user_count`) of the last word typed, with their imported and typed counts, as soon as that word has followers; no space is needed, and deleting the space after a word changes nothing. Lookups run after a 150 ms typing pause, the list is cleared at once when the word changes, older lookups are ignored, and a failed lookup is retried on the next edit. Clicking a suggestion (or Enter on it) adds it after the last word.
-  * *Saving:* a sentence is saved when it ends with `.`, `!`, or `?`; Enter adds a period and keeps the text, so typing on starts a new sentence. Saving uses the text at that moment, so corrected typos are never stored and picked words count once. `AutocompleteService.recordSentences` saves in one transaction: unknown words get zero counts and `word_pair.user_count` goes up by 1 per neighboring pair. Pairs continue across commas, never across sentence ends; imported counts never change.
-  * *Saved once:* sentences are compared by their words, so deleting, changing, or retyping an end mark, or editing another sentence, never re-saves an unchanged sentence. A sentence that continues a saved one (Enter, then the period deleted and more typed) saves only the new pairs, and a shortened one saves nothing; any other edit, or the same sentence typed again, counts as new.
-  * *Failed saves:* retried in their own transaction (never blocking new sentences) every 10 seconds for up to 3 attempts, and whenever Enter is pressed. The save thread keeps every unconfirmed sentence in `autocomplete-pending.txt` (git-ignored) before and after each attempt, the app waits up to 5 seconds on close for a running save, and pending sentences are saved on the next start. A commit followed by a close failure counts as saved, so retries never count twice. Words over 100 characters are rejected with a message.
-  * *Known behavior:* clearing the field and retyping a sentence counts it again. Autocomplete shares the importer's sentence boundaries, so `3.5` stays one word. A trailing period after a digit or a single `e`/`i` waits for another character or Enter to distinguish a sentence end from a decimal point or an abbreviation (`e.g.`, `i.e.`). Completed text strips sentence-ending periods from those single-letter words, so imports and saves use the same normalized words.
+  * *Suggestions:* shows the top 5 followers of the last word typed, ranked by `count + user_count × 0.5^(days since last_used / 14)` (typed counts never used stay at full weight), with their imported and typed counts, as soon as that word has followers; no space is needed, and deleting the space after a word changes nothing. Lookups run after a 150 ms typing pause, the list is cleared at once when the word changes, older lookups are ignored, and a failed lookup is retried on the next edit. Clicking a suggestion (or Enter on it, or Tab/Right on the ghost text) adds it after the last word.
+  * *Ghost text:* the selected suggestion (Up/Down cycles) is drawn in grey right after the caret, on the typed text's baseline, while the caret is at the end of the text. The field reserves right padding as wide as the suggestion (at most half the field), so on a long line the typed text scrolls left and the suggestion stays visible.
+  * *Learning:* a word is learned as soon as a space, `,` `.` `!` `?` `;` `:` or Enter (which adds a period) finishes it. The pair (previous word, finished word) is sent to `AutocompleteService.recordPairs`; pairs never cross a sentence end, and numbers and single letters other than "a" and "i" are skipped. A period after a lone "i" or "e" waits for the next character (or Enter), so typing `i.e.` learns only `i.e.`. A pair already in `word_pair` gets `user_count + 1` and `last_used = now` at once. Picking a suggestion counts exactly the offered pair immediately, even when it holds a number. Any other pair waits in `pending_pair`, stored as text so typos never create word rows, until it has been typed 3 times; then it moves into `word_pair`. Pending pairs older than 7 days are deleted when the tab starts. The thresholds live together at the top of `WordPairDAO`.
+  * *Failed saves:* new pairs are written to `autocomplete-pending.txt` (git-ignored) before each save attempt, so closing during a stalled save loses nothing; pairs that could not be saved wait there and are retried with the next word, on Enter, and every 10 seconds for up to 3 attempts; the app waits up to 5 seconds on close for a running save, and waiting pairs are saved on the next start. A commit followed by a close failure counts as saved, so retries never count twice. Sentences left in the file by an earlier version are read back as their adjacent word pairs. Words over 100 characters are rejected with a message.
+  * *Known behavior:* deleting a finished word's space and typing it again counts the pair again (the pending threshold absorbs one-off repeats). Autocomplete shares the importer's sentence boundaries, so `3.5` stays one word.
 * **Words Report tab:** loads all words in a background `Task`; sortable columns (alphabetical by default), case-insensitive filter, and in-place editing of the three counts with validation (no negatives; start/end count cannot exceed total). A failed save reverts the cell. Word text is read-only. Select a word to open its word-pair inspector beside the table; drag the divider to resize the panels. The inspector shows every recorded follower with imported count, user count, combined weight, and conditional weighted-random probability (sentence stopping is separate). Columns are sortable, initially by weight descending. Follower queries run on one background worker, discard obsolete pending lookups, and ignore outdated selection results. Refresh followers retries failures or reloads counts after learning; refreshing Words Report preserves the selected word when it remains visible and reloads its followers.
 * **Sentence History tab:** loads all generated sentences (newest first) in a background `Task`, shows how many times each sentence was generated, and highlights repeats (`duplicate` style class in `ui/app.css`).
 * **Auto-refresh:** `MainController` (controller for `main.fxml`) reloads the Import history, Words Report, and Sentence History each time their tab is opened, so imports, corpus additions, and generated sentences show up without pressing Refresh.
 * `ui/Background`: shared helper that runs DAO calls on a daemon `Task` and turns failures into readable status messages.
-* 141 unit tests covering shared word and DAO validation (6), Autocomplete save validation and transaction outcomes (4), Autocomplete text rules (15), Autocomplete save-once and retry rules (24), the Autocomplete pending-sentence file (4), import count/pair conversion and validation (12), the tokenizer (24), `WeightedRandomGenerator` (8), `MostFrequentGenerator` (2), weighted starting-word selection (4), Words Report filtering/validation and follower probabilities (10), Sentence History duplicate counting (4), Generate tab Max words parsing and algorithm list (4), import history summary (3), batch count parsing and starting-word validation (3), batch generation failure/progress outcomes and optional starting words (12), and the connection-scoped DAO source (2). All use in-memory data, no database.
+* 124 unit tests covering shared word and DAO validation (6), Autocomplete save validation and transaction outcomes (4), Autocomplete text and per-word learning rules (20), the Autocomplete pending-pair file (5), import count/pair conversion and validation (12), the tokenizer (25), `WeightedRandomGenerator` (8), `MostFrequentGenerator` (2), weighted starting-word selection (4), Words Report filtering/validation and follower probabilities (10), Sentence History duplicate counting (4), Generate tab Max words parsing and algorithm list (4), import history summary (3), batch count parsing and starting-word validation (3), batch generation failure/progress outcomes and optional starting words (12), and the connection-scoped DAO source (2). All use in-memory data, no database.
 
 **Verification status**
 
@@ -349,10 +363,10 @@ src/main/resources/
 * After the batch improvements and review fixes (v2.4), `mvn -o test` passed all 115 unit tests, including regression coverage for setup errors, partial saves, close failures, and the connection-scoped DAO source. The MySQL integration suite was not rerun. On November 1, Aalvee reported a 1000-sentence batch taking 153 seconds before connection reuse and about 7 seconds afterward (approximately 22× faster in this single comparison). The after-change screenshot shows Most frequent, a full progress bar, and 1000 saved sentences. These are manual timings, not a repeated-run median; see changelog v2.4. A later screenshot confirms the elapsed counter showing `0:01.6` after a completed batch. The subsequent fix for the compressed progress bar still needs a visual check; live timer updates, reset, and failure recovery also remain to be checked in the running app.
 * Importing, repeated imports, and import rollback were checked manually against MySQL (see `changelog.md`, v1.1 and v1.2). The Import tab's elapsed-time clock and the chunked word-ID lookup (v2.6) are implemented but have not been checked in the running app, and the unit and integration tests have not been rerun for them.
 * The Generate tab, Words Report (`WordDAO.findAll / update`), and Sentence History (`SentenceDAO.findAll`) were checked manually against MySQL (see `changelog.md`, v1.4 and v1.6).
-* The Autocomplete tab (suggestions while typing, sentence saving, Enter, continued sentences, retries, and the pending file across a restart) was checked manually against MySQL (see `changelog.md`, v1.9).
+* The Autocomplete tab's earlier sentence-based saving was checked manually against MySQL (see `changelog.md`, v1.9). The per-word learning that replaced it (v3.0) is covered by unit and MySQL integration tests; in the running app, pending-pair promotion was checked and long-line ghost text placement was checked visually, with the remaining checks listed below.
 * `FileDAO.findAll` is verified against MySQL in `FileImporterIT` through its caller-owned-connection overload; the zero-argument method only opens an application connection and delegates to it. The Import tab's history uses the zero-argument method and was checked read-only against MySQL (see `changelog.md`, v2.2).
 * Pending interface checks are listed under **Still to do** below; record results and dates in `changelog.md`.
-* The 16 automated MySQL integration tests (including a large-import check for `WordDAO.upsertCounts` that logs timings, and an opt-in time-limit benchmark that runs only with `-Dbenchmark=true`; both are rolled back so they leave no data) cover import persistence, `FileDAO.findAll(Connection)` ordering and column mapping, `WordDAO.findStartingWords`, sentence inserts, `SentenceDAO.markAddedToCorpus` through the production corpus service, and `WordDAO.insertIfAbsent` / `WordPairDAO.incrementUserCount` through the production Autocomplete service, including commit and rollback. They use the isolated test database described above. The contributor also checked batch generation and corpus additions in the running app; see `changelog.md`, v1.8 and v2.1.
+* The 19 automated MySQL integration tests (including a large-import check for `WordDAO.upsertCounts` that logs timings, and an opt-in time-limit benchmark that runs only with `-Dbenchmark=true`; both are rolled back so they leave no data) cover import persistence, `FileDAO.findAll(Connection)` ordering and column mapping, `WordDAO.findStartingWords`, sentence inserts, `SentenceDAO.markAddedToCorpus` through the production corpus service, and `WordPairDAO.recordTypedPair` (pending, promotion, decay ranking, expiry) through the production Autocomplete service, including commit and rollback. They use the isolated test database described above. The contributor also checked batch generation and corpus additions in the running app; see `changelog.md`, v1.8 and v2.1.
 
 **Still to do**
 
@@ -361,7 +375,7 @@ src/main/resources/
 * Verify the word-pair inspector in the running app: counts and conditional probabilities against stored pairs, initial weight sorting and other column sorts, divider/window resizing, empty and filtered selections, rapid selection changes during slow database responses, selection visibility and a single reload after refresh, learned counts after Refresh followers, and MySQL failure/recovery without stale rows.
 * Recheck Generate with both algorithm names and matching Sentence History entries; Import history ordering, counts, new import/corpus rows, and recovery after MySQL restarts.
 * Complete the Batch Generate checks pending since v1.8: reject blank, nonnumeric, 0, and 1001 counts; retain the previous batch on setup failure; verify that partial failures show exactly the saved rows in Sentence History; and ensure already-added corpus rows cannot be added again.
-* Complete the Autocomplete checks pending since v1.9/v2.0: reject a word over 100 characters without saving its sentence; type `the cat sat - on the mat.` and verify `sat → on` learns while a legacy `-` row's typed count stays unchanged; then pick two suggestions in a sentence, end it with `.`, and confirm new words and increased typed counts.
+* Complete the Autocomplete checks for v3.0 in the running app: reject a word over 100 characters; confirm a pair typed once appears only in `pending_pair` and is suggested after the third time; pick a suggestion with click and with Tab (including a number such as `chapter → 3`) and confirm its typed count rises at once; type `use i.e. examples` and confirm no `use → i` pair; close the app while MySQL is stopped and confirm the typed pairs are in `autocomplete-pending.txt`; confirm `how are you? i am fine` + Enter creates no `you → i` pair; stop MySQL while typing, confirm the retry message and `autocomplete-pending.txt`, then restart and confirm the waiting pairs are saved; and check ghost text alignment after window resizing and in dark mode.
 
 Next: verify the Batch Generate changes in the running app, then address tokenizer edge cases. Every tab is implemented.
 

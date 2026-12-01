@@ -17,14 +17,13 @@ class AutocompleteServiceValidationTest {
     });
 
     @Test
-    void rejectsAnOversizedWordInAnySentenceBeforeConnecting() {
-        assertThrows(IllegalArgumentException.class, () -> service.recordSentences(
-                List.of(List.of("the", "cat"), List.of("a".repeat(101)))));
+    void rejectsAnOversizedWordInAnyPairBeforeConnecting() {
+        assertThrows(IllegalArgumentException.class, () -> service.recordPairs(
+                List.of(List.of("the", "cat"), List.of("cat", "a".repeat(101)))));
     }
 
     @Test
     void nothingToSaveNeverConnects() {
-        assertDoesNotThrow(() -> service.recordSentences(List.of()));
-        assertDoesNotThrow(() -> service.recordSentences(List.of(List.of())));
+        assertDoesNotThrow(() -> service.recordPairs(List.of()));
     }
 }
