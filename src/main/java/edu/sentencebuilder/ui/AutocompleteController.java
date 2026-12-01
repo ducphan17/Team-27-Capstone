@@ -91,6 +91,10 @@ public class AutocompleteController {
     private String suggestionsFor;
     /** True while Enter adds a period, so the text change is reported as a sentence end. */
     private boolean endingSentence;
+    /** True while a picked suggestion is inserted; its pairs are counted by the pick itself. */
+    private boolean insertingSuggestion;
+    /** The text at the last Enter, whose final "i." Enter already counted; null after any edit. */
+    private String settledByEnter;
 
     /** Re-places the ghost text after every layout pass of the scene. */
     private final Runnable placeGhostAfterLayout = this::placeGhostText;
@@ -139,13 +143,7 @@ public class AutocompleteController {
                     && inputField.getSelection().getLength() == 0;
 
             if ((code == KeyCode.TAB || code == KeyCode.RIGHT) && noModifiers && atEndWithoutSelection) {
-                // Accept suggestion; the trailing space it adds makes the text listener count the pair.
-                String picked = currentSuggestions.get(suggestionIndex);
-                String newText = AutocompleteInput.applySuggestion(inputField.getText(), picked);
-
-                inputField.setText(newText);
-                inputField.positionCaret(newText.length());
-
+                acceptSuggestion(currentSuggestions.get(suggestionIndex));
                 clearGhostState();
                 event.consume(); // Prevents Tab from shifting window focus
 
@@ -186,7 +184,11 @@ public class AutocompleteController {
     }
 
     private void onTextChanged(String oldText, String newText) {
-        learn(AutocompleteInput.completedPairs(oldText, newText));
+        boolean settled = oldText.equals(settledByEnter);
+        settledByEnter = null;
+        if (!insertingSuggestion) {
+            learn(AutocompleteInput.completedPairs(oldText, newText, settled));
+        }
         if (newText.isBlank()) {
             showNoSuggestions(HINT);
             return;
@@ -211,6 +213,11 @@ public class AutocompleteController {
                 endingSentence = false;
             }
             inputField.positionCaret(ended.length());
+        }
+        // A final "i." stays open while typing (it may become "i.e."); Enter finishes it, once.
+        if (!ended.equals(settledByEnter)) {
+            learn(AutocompleteInput.pairsFinishedByEnter(ended));
+            settledByEnter = ended;
         }
         save(List.of());
     }
@@ -302,19 +309,18 @@ public class AutocompleteController {
 
     /**
      * Saves {@code pairs}, together with any still waiting, on the save thread in one
-     * transaction. On failure every pair waits in the pending file for the next attempt.
+     * transaction. New pairs are written to the pending file before the attempt, so closing
+     * the app during a stalled save loses nothing; on failure they wait there for the next one.
      */
     private void save(List<List<String>> pairs) {
         Background.run(saver,
                 () -> {
                     unsaved.addAll(pairs);
-                    List<List<String>> batch = List.copyOf(unsaved);
-                    try {
-                        autocomplete.recordPairs(batch);
-                    } catch (Exception error) {
+                    if (!pairs.isEmpty()) {
                         rememberUnsaved();
-                        throw error;
                     }
+                    List<List<String>> batch = List.copyOf(unsaved);
+                    autocomplete.recordPairs(batch);
                     unsaved.clear();
                     if (pendingFileHasPairs) {
                         rememberUnsaved(); // deletes the file
@@ -368,9 +374,8 @@ public class AutocompleteController {
         // On the save thread, so the file is read before any save can rewrite it.
         Background.run(saver,
                 () -> {
-                    List<List<String>> restored = PendingSentences.read(PendingSentences.FILE).stream()
-                            .filter(pair -> pair.size() == 2)
-                            .toList();
+                    // Sentences saved by older versions become pairs; the next write stores them as pairs.
+                    List<List<String>> restored = PendingSentences.readPairs(PendingSentences.FILE);
                     unsaved.addAll(restored);
                     pendingFileHasPairs = !restored.isEmpty();
                     return restored.size();
@@ -390,10 +395,27 @@ public class AutocompleteController {
             return;
         }
         suggestionList.getSelectionModel().clearSelection();
-        // The trailing space added here finishes the word, so the text listener counts the pair.
-        inputField.setText(AutocompleteInput.applySuggestion(inputField.getText(), suggestion.text()));
+        acceptSuggestion(suggestion.text());
         inputField.requestFocus();
-        inputField.positionCaret(inputField.getLength());
+    }
+
+    /**
+     * Adds {@code picked}, a follower of {@link #suggestionsFor}, to the text and counts
+     * exactly that offered pair (plus any word the inserted space finishes).
+     */
+    private void acceptSuggestion(String picked) {
+        String text = inputField.getText();
+        List<List<String>> pairs = AutocompleteInput.pickedPairs(
+                text, suggestionsFor, picked, text.equals(settledByEnter));
+        String withPick = AutocompleteInput.applySuggestion(text, picked);
+        insertingSuggestion = true;
+        try {
+            inputField.setText(withPick);
+        } finally {
+            insertingSuggestion = false;
+        }
+        inputField.positionCaret(withPick.length());
+        learn(pairs);
     }
 
     /**

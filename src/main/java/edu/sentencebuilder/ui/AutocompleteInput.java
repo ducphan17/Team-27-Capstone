@@ -83,32 +83,85 @@ final class AutocompleteInput {
      * A word is finished when a boundary character ({@code space , . ! ? ; :}) is typed right
      * after it. Words are normalized like imported text; numbers and single letters other than
      * "a" and "i" are skipped (the word before them stays the previous word). The previous
-     * word comes from the same sentence only, so pairs never cross {@code . ! ?}. Edits earlier
-     * in the text finish nothing.
+     * word comes from the same sentence only, so pairs never cross {@code . ! ?}. A period
+     * right after a single e or i may start "e.g." or "i.e.", so that word is finished only by
+     * the next character that is not a letter (or by Enter, see {@link #pairsFinishedByEnter}).
+     * Edits earlier in the text finish nothing.
      */
     static List<List<String>> completedPairs(String oldText, String newText) {
+        return completedPairs(oldText, newText, false);
+    }
+
+    /**
+     * Like {@link #completedPairs(String, String)}; {@code oldEndSettled} says Enter already
+     * finished a word left open by a period at the end of {@code oldText}, so it is not counted again.
+     */
+    static List<List<String>> completedPairs(String oldText, String newText, boolean oldEndSettled) {
         String old = oldText == null ? "" : oldText;
         if (newText == null || !newText.startsWith(old)) {
             return List.of();
         }
         List<List<String>> pairs = new ArrayList<>();
         for (int i = Math.max(old.length(), 1); i < newText.length(); i++) {
+            char c = newText.charAt(i);
             char before = newText.charAt(i - 1);
-            if (WORD_BOUNDARIES.indexOf(newText.charAt(i)) < 0
-                    || Character.isWhitespace(before) || WORD_BOUNDARIES.indexOf(before) >= 0) {
-                continue; // not a boundary, or no word right before it
-            }
-            String text = newText.substring(0, i);
-            List<List<String>> sentence = TOKENIZER.tokenize(text.substring(TOKENIZER.finishedLength(text)));
-            if (sentence.isEmpty() || !Tokenizer.isLearnable(sentence.getLast().getLast())) {
-                continue;
-            }
-            List<String> words = sentence.getLast().stream().filter(Tokenizer::isLearnable).toList();
-            if (words.size() >= 2) {
-                pairs.add(List.of(words.get(words.size() - 2), words.getLast()));
+            if (WORD_BOUNDARIES.indexOf(c) >= 0
+                    && !Character.isWhitespace(before) && WORD_BOUNDARIES.indexOf(before) < 0) {
+                if (c != '.' || !mayStartAbbreviation(newText, i)) {
+                    addPairEndingAt(newText, i, pairs);
+                }
+            } else if (before == '.' && !Character.isLetter(c) && mayStartAbbreviation(newText, i - 1)
+                    && !(oldEndSettled && i == old.length())) {
+                addPairEndingAt(newText, i - 1, pairs); // "i." was not the start of "i.e."
             }
         }
         return pairs;
+    }
+
+    /**
+     * The pair Enter finishes on top of what its text change finishes: a final "i." or "e."
+     * that typing alone leaves open.
+     */
+    static List<List<String>> pairsFinishedByEnter(String text) {
+        return completedPairs(text, text + " ");
+    }
+
+    /**
+     * The pairs counted when {@code picked}, a suggestion for {@code from}, is added to
+     * {@code text}: any word the inserted space finishes, then exactly the offered pair, even
+     * when typing that word would be skipped (such as a number).
+     */
+    static List<List<String>> pickedPairs(String text, String from, String picked, boolean textEndSettled) {
+        String withPick = applySuggestion(text, picked);
+        // Leave out the trailing space, which would learn the picked word by the typing rules.
+        List<List<String>> pairs = new ArrayList<>(
+                completedPairs(text, withPick.substring(0, withPick.length() - 1), textEndSettled));
+        if (from != null) {
+            pairs.add(List.of(from, picked));
+        }
+        return pairs;
+    }
+
+    /** True when the period at {@code dot} follows a lone e or i, as in "e." or "i.". */
+    private static boolean mayStartAbbreviation(String text, int dot) {
+        return ABBREVIATION_PREFIX.matcher(text.substring(0, dot + 1)).find();
+    }
+
+    /** Adds (previous word, word) for the word that the boundary at {@code boundary} finishes. */
+    private static void addPairEndingAt(String text, int boundary, List<List<String>> pairs) {
+        // Keep the boundary when the word keeps it (as "e.g." does), unless it ended the sentence.
+        String upTo = text.substring(0, boundary + 1);
+        if (TOKENIZER.finishedLength(upTo) == upTo.length()) {
+            upTo = upTo.substring(0, boundary);
+        }
+        List<List<String>> sentence = TOKENIZER.tokenize(upTo.substring(TOKENIZER.finishedLength(upTo)));
+        if (sentence.isEmpty() || !Tokenizer.isLearnable(sentence.getLast().getLast())) {
+            return;
+        }
+        List<String> words = sentence.getLast().stream().filter(Tokenizer::isLearnable).toList();
+        if (words.size() >= 2) {
+            pairs.add(List.of(words.get(words.size() - 2), words.getLast()));
+        }
     }
 
     /**

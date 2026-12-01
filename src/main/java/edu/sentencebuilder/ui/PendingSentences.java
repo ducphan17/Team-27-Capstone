@@ -41,6 +41,26 @@ final class PendingSentences {
         return sentences;
     }
 
+    /**
+     * Reads pending word pairs. Lines written before v3.0 hold whole sentences; each one becomes
+     * the pairs of its adjacent learnable words, the same pairs typing it word by word would
+     * learn, so upgrading loses nothing.
+     */
+    static List<List<String>> readPairs(Path file) throws IOException {
+        List<List<String>> pairs = new ArrayList<>();
+        for (List<String> line : read(file)) {
+            if (line.size() == 2) {
+                pairs.add(line); // already a pair (a picked suggestion may hold a number)
+                continue;
+            }
+            List<String> words = line.stream().filter(Tokenizer::isLearnable).toList();
+            for (int i = 1; i < words.size(); i++) {
+                pairs.add(List.of(words.get(i - 1), words.get(i)));
+            }
+        }
+        return pairs;
+    }
+
     /** Replaces the file with {@code sentences}, or deletes it when there are none. */
     static void write(Path file, List<List<String>> sentences) throws IOException {
         if (sentences.isEmpty()) {

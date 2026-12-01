@@ -91,8 +91,28 @@ class AutocompleteInputTest {
             pairs.addAll(AutocompleteInput.completedPairs(current, current + c));
             current += c;
         }
-        pairs.addAll(AutocompleteInput.completedPairs(current, AutocompleteInput.withEndMark(current)));
+        String ended = AutocompleteInput.withEndMark(current);
+        pairs.addAll(AutocompleteInput.completedPairs(current, ended));
+        pairs.addAll(AutocompleteInput.pairsFinishedByEnter(ended));
         return pairs;
+    }
+
+    @Test
+    void periodAfterALoneIOrEWaitsUntilTheAbbreviationIsRuledOut() {
+        assertEquals(List.of(List.of("use", "i.e."), List.of("i.e.", "examples")),
+                typeThenEnter("use i.e. examples."));
+        assertEquals(List.of(List.of("use", "e.g."), List.of("e.g.", "cats")), typeThenEnter("use e.g. cats"));
+        assertEquals(List.of(List.of("so", "do"), List.of("do", "i"), List.of("i", "think")),
+                typeThenEnter("so do i. i think"));
+        // Enter finishes a final "i." whether Enter or the user typed the period.
+        assertEquals(List.of(List.of("so", "do"), List.of("do", "i")), typeThenEnter("so do i"));
+        assertEquals(List.of(List.of("so", "do"), List.of("do", "i")), typeThenEnter("so do i."));
+    }
+
+    @Test
+    void wordFinishedByEnterIsNotCountedAgainByTheNextCharacter() {
+        assertEquals(List.of(), AutocompleteInput.completedPairs("so do i.", "so do i. ", true));
+        assertEquals(List.of(List.of("do", "i")), AutocompleteInput.completedPairs("so do i.", "so do i. ", false));
     }
 
     @Test
@@ -123,10 +143,15 @@ class AutocompleteInputTest {
     }
 
     @Test
-    void pickingASuggestionFinishesItsPair() {
-        String before = "good";
+    void pickingASuggestionCountsExactlyTheOfferedPair() {
         assertEquals(List.of(List.of("good", "luck")),
-                AutocompleteInput.completedPairs(before, AutocompleteInput.applySuggestion(before, "luck")));
+                AutocompleteInput.pickedPairs("good ", "good", "luck", false));
+        // The inserted space finishes the typed word first.
+        assertEquals(List.of(List.of("very", "good"), List.of("good", "luck")),
+                AutocompleteInput.pickedPairs("very good", "good", "luck", false));
+        // Counted even though typing a number would be skipped.
+        assertEquals(List.of(List.of("chapter", "3")),
+                AutocompleteInput.pickedPairs("chapter", "chapter", "3", false));
     }
 
     @Test
