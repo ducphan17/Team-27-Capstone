@@ -12,15 +12,13 @@ import edu.sentencebuilder.dao.WordPairDAO;
 import edu.sentencebuilder.model.Word;
 
 /**
- * Saves sentences the user finished on the Autocomplete tab, independently of JavaFX:
- * adds unknown words to {@code word} (all counts 0) and adds 1 to
- * {@code word_pair.user_count} for each pair of neighboring words. Imported counts are
- * never changed. All writes for one call commit together or not at all.
+ * Saves word pairs the user typed on the Autocomplete tab, independently of JavaFX, using
+ * the learning rules in {@link WordPairDAO#recordTypedPair}. Imported counts are never
+ * changed. All writes for one call commit together or not at all.
  */
 public final class AutocompleteService {
 
     private final CorpusService.ConnectionFactory connections;
-    private final WordDAO words;
     private final WordPairDAO pairs;
 
     public AutocompleteService() {
@@ -28,49 +26,34 @@ public final class AutocompleteService {
     }
 
     public AutocompleteService(CorpusService.ConnectionFactory connections) {
-        this(connections, new WordDAO());
-    }
-
-    private AutocompleteService(CorpusService.ConnectionFactory connections, WordDAO words) {
-        this(connections, words, new WordPairDAO(words));
+        this(connections, new WordPairDAO(new WordDAO()));
     }
 
     // Tests inject DAO failures while exercising this exact transaction implementation.
-    AutocompleteService(CorpusService.ConnectionFactory connections, WordDAO words, WordPairDAO pairs) {
+    AutocompleteService(CorpusService.ConnectionFactory connections, WordPairDAO pairs) {
         this.connections = connections;
-        this.words = words;
         this.pairs = pairs;
     }
 
     /**
-     * Records finished sentences: every word is added if unknown, and each pair of
-     * neighboring words in a sentence gets 1 more {@code user_count}. Pairs never cross
-     * from one sentence into the next, matching imported pairs.
+     * Records typed pairs, in order, in one transaction.
      *
-     * @param sentences one list of lowercase words per sentence; empty lists are skipped
+     * @param typedPairs lists of exactly two lowercase words: (previous word, finished word)
      * @throws IllegalArgumentException if any word exceeds the length limit; nothing is saved
      * @throws SQLException only if nothing was committed, so retrying never counts twice
      */
-    public void recordSentences(List<List<String>> sentences) throws SQLException {
+    public void recordPairs(List<List<String>> typedPairs) throws SQLException {
         // Reject oversized words before opening a connection, as the importer does.
-        sentences.forEach(sentence -> sentence.forEach(Word::validateTextLength));
-        if (sentences.stream().allMatch(List::isEmpty)) {
+        typedPairs.forEach(pair -> pair.forEach(Word::validateTextLength));
+        if (typedPairs.isEmpty()) {
             return;
         }
 
         Connection conn = connections.open();
         try {
             conn.setAutoCommit(false);
-            for (List<String> sentence : sentences) {
-                // Words are saved before pairs, because pairs need word IDs.
-                Integer previousId = null;
-                for (String word : sentence) {
-                    int wordId = words.insertIfAbsent(conn, word);
-                    if (previousId != null) {
-                        pairs.incrementUserCount(conn, previousId, wordId);
-                    }
-                    previousId = wordId;
-                }
+            for (List<String> pair : typedPairs) {
+                pairs.recordTypedPair(conn, pair.get(0), pair.get(1));
             }
             conn.commit();
         } catch (SQLException | RuntimeException error) {
@@ -92,6 +75,17 @@ public final class AutocompleteService {
             conn.close();
         } catch (SQLException ignored) {
             // Nothing to undo; the driver discards the broken connection.
+        }
+    }
+
+    /**
+     * Deletes pending pairs older than {@link WordPairDAO#PENDING_EXPIRY_DAYS} days.
+     *
+     * @return how many were deleted
+     */
+    public int deleteExpiredPending() throws SQLException {
+        try (Connection conn = connections.open()) {
+            return pairs.deleteExpiredPending(conn);
         }
     }
 }

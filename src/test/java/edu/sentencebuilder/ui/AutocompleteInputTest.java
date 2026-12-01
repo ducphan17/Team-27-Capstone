@@ -4,6 +4,7 @@ package edu.sentencebuilder.ui;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
@@ -82,9 +83,50 @@ class AutocompleteInputTest {
         assertEquals("", AutocompleteInput.finishedPart("no end yet"));
     }
 
+    /** Types {@code text} one character at a time, then presses Enter, collecting finished pairs. */
+    private static List<List<String>> typeThenEnter(String text) {
+        List<List<String>> pairs = new ArrayList<>();
+        String current = "";
+        for (char c : text.toCharArray()) {
+            pairs.addAll(AutocompleteInput.completedPairs(current, current + c));
+            current += c;
+        }
+        pairs.addAll(AutocompleteInput.completedPairs(current, AutocompleteInput.withEndMark(current)));
+        return pairs;
+    }
+
     @Test
-    void sentencesAreSplitAndNormalizedLikeImportedText() {
-        assertEquals(List.of(List.of("the", "cat"), List.of("it", "ran")), AutocompleteInput.sentences("The cat! It ran"));
+    void pairsAreLearnedPerWordAndNeverCrossASentenceEnd() {
+        assertEquals(List.of(List.of("how", "are"), List.of("are", "you"), List.of("i", "am"),
+                        List.of("am", "fine")),
+                typeThenEnter("How are you? I am fine"));
+    }
+
+    @Test
+    void anyBoundaryFinishesAWordButAnUnfinishedWordIsNotLearned() {
+        assertEquals(List.of(List.of("red", "green"), List.of("green", "blue"), List.of("blue", "gray")),
+                typeThenEnter("red, green; blue: gray"));
+        assertEquals(List.of(), AutocompleteInput.completedPairs("the ca", "the cat"));
+        assertEquals(List.of(List.of("the", "cat")), AutocompleteInput.completedPairs("the cat", "the cat "));
+        // A second space or a space after a comma finishes nothing new.
+        assertEquals(List.of(), AutocompleteInput.completedPairs("the cat ", "the cat  "));
+        assertEquals(List.of(), AutocompleteInput.completedPairs("the cat,", "the cat, "));
+        // Edits that are not appended at the end finish nothing.
+        assertEquals(List.of(), AutocompleteInput.completedPairs("the cat sat", "the  cat sat"));
+    }
+
+    @Test
+    void numbersAndStrayLettersAreSkippedWithoutBreakingThePair() {
+        assertEquals(List.of(List.of("i", "have"), List.of("have", "cats"), List.of("cats", "a"),
+                        List.of("a", "lot")),
+                typeThenEnter("I have 3 cats x a lot"));
+    }
+
+    @Test
+    void pickingASuggestionFinishesItsPair() {
+        String before = "good";
+        assertEquals(List.of(List.of("good", "luck")),
+                AutocompleteInput.completedPairs(before, AutocompleteInput.applySuggestion(before, "luck")));
     }
 
     @Test

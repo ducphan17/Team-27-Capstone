@@ -4,14 +4,15 @@ package edu.sentencebuilder.ui;
 
 import edu.sentencebuilder.parser.Tokenizer;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.regex.Pattern;
 
 /**
  * Text rules for the Autocomplete tab, kept free of JavaFX so they can be unit-tested:
- * which word the suggestions belong to, when an edit ends a sentence, which sentences are
- * new, how Enter ends a sentence, and how a picked suggestion is inserted. Words are normalized by the same
+ * which word the suggestions belong to, which word pairs an edit finishes, when an edit ends
+ * a sentence, how Enter ends a sentence, and how a picked suggestion is inserted. Words are normalized by the same
  * {@link Tokenizer} the importer uses, so typed and imported words match ("The" and "the"
  * are one word).
  */
@@ -19,6 +20,9 @@ final class AutocompleteInput {
 
     /** How many followers the tab shows. */
     static final int MAX_SUGGESTIONS = 5;
+
+    /** Characters that finish the word before them. Enter adds a period, so it finishes one too. */
+    private static final String WORD_BOUNDARIES = " ,.!?;:";
 
     private static final Tokenizer TOKENIZER = new Tokenizer();
     // A following g or e could turn this period into the start of e.g. or i.e.
@@ -74,9 +78,37 @@ final class AutocompleteInput {
         return text.substring(0, end);
     }
 
-    /** The sentences in {@code text}, as lowercase words, split like imported text. */
-    static List<List<String>> sentences(String text) {
-        return TOKENIZER.tokenize(text);
+    /**
+     * The (previous word, finished word) pairs that text appended to {@code oldText} finishes.
+     * A word is finished when a boundary character ({@code space , . ! ? ; :}) is typed right
+     * after it. Words are normalized like imported text; numbers and single letters other than
+     * "a" and "i" are skipped (the word before them stays the previous word). The previous
+     * word comes from the same sentence only, so pairs never cross {@code . ! ?}. Edits earlier
+     * in the text finish nothing.
+     */
+    static List<List<String>> completedPairs(String oldText, String newText) {
+        String old = oldText == null ? "" : oldText;
+        if (newText == null || !newText.startsWith(old)) {
+            return List.of();
+        }
+        List<List<String>> pairs = new ArrayList<>();
+        for (int i = Math.max(old.length(), 1); i < newText.length(); i++) {
+            char before = newText.charAt(i - 1);
+            if (WORD_BOUNDARIES.indexOf(newText.charAt(i)) < 0
+                    || Character.isWhitespace(before) || WORD_BOUNDARIES.indexOf(before) >= 0) {
+                continue; // not a boundary, or no word right before it
+            }
+            String text = newText.substring(0, i);
+            List<List<String>> sentence = TOKENIZER.tokenize(text.substring(TOKENIZER.finishedLength(text)));
+            if (sentence.isEmpty() || !Tokenizer.isLearnable(sentence.getLast().getLast())) {
+                continue;
+            }
+            List<String> words = sentence.getLast().stream().filter(Tokenizer::isLearnable).toList();
+            if (words.size() >= 2) {
+                pairs.add(List.of(words.get(words.size() - 2), words.getLast()));
+            }
+        }
+        return pairs;
     }
 
     /**
