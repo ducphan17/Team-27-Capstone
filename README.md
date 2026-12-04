@@ -12,13 +12,14 @@ inspect word statistics and review generated sentences.
    On macOS with Homebrew, run `brew install mysql@8.4` and
    `brew services start mysql@8.4`. On Windows, you can start MySQL from Services.
 
-2. Clone the repository and enter the project directory.
+**(!!!DON'T RUN GIT CLONE IF YOU EXTRACTED FROM THE ZIP FILE ALREADY!!! Skip to step 3)**
+2. Clone the repository and enter the project directory. (!!!DON'T RUN GIT CLONE IF YOU EXTRACTED FROM THE ZIP FILE ALREADY!!!)
 
    ```sh
    git clone https://github.com/ducphan17/Team-27-Capstone.git
    cd Team-27-Capstone
    ```
-
+   
 3. From the project directory, open the MySQL client with `mysql -u root -p`.
    At the `mysql>` prompt, load the schema and create the app user. Replace
    `choose-a-password` with your own password.
