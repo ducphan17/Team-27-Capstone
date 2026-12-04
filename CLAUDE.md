@@ -2,7 +2,8 @@
 
 Course project: JavaFX app that imports text, stores word / word-pair statistics in MySQL,
 and generates sentences. Started as a starter skeleton; the student builds it out.
-`SPEC.md` is the original spec; `README.md` lists what is working vs. stubbed.
+See [the original spec](SPEC.md) for project requirements and the
+[development guide](README-DEVELOPMENT.md) for implementation status, test setup, and pending work.
 
 ## Stack
 - Java 21 (`maven.compiler.release` 21), JavaFX 21 with FXML, Maven + javafx-maven-plugin
