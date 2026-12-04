@@ -12,7 +12,8 @@ inspect word statistics and review generated sentences.
    On macOS with Homebrew, run `brew install mysql@8.4` and
    `brew services start mysql@8.4`. On Windows, you can start MySQL from Services.
 
-**(!!!DON'T RUN GIT CLONE IF YOU EXTRACTED FROM THE ZIP FILE ALREADY!!! Skip to step 3)**
+**(!!!DON'T RUN GIT CLONE FROM STEP 2 IF YOU EXTRACTED THE FILES FROM THE ZIP ALREADY!!! Skip to step 3)**
+
 2. Clone the repository and enter the project directory. (!!!DON'T RUN GIT CLONE IF YOU EXTRACTED FROM THE ZIP FILE ALREADY!!!)
 
    ```sh
